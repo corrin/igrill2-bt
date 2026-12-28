@@ -43,12 +43,18 @@ Each model has the same probe characteristics under a different service:
 
 | Characteristic | Meaning | Format |
 |---|---|---|
-| `06ef0001-2e06-4b79-9e33-fce2c42805ec` | unit | byte 0: `0` = Fahrenheit, otherwise Celsius |
-| `06ef0002` / `0004` / `0006` / `0008` `-2e06-4b79-9e33-fce2c42805ec` | probe 1-4 temperature | uint16 little-endian, whole degrees in the unit above; `63536` (`0x30 0xf8`) = no probe |
+| `06ef0001-2e06-4b79-9e33-fce2c42805ec` | unit | byte 0: `0` = Fahrenheit, `1` = Celsius; writing one byte switches the unit. Some devices return a stale multi-byte value at connect (an iGrill 2 v202 returned `00 0a 00 00 02` while in Celsius), so prefer the probe payload's unit flag |
+| `06ef0002` / `0004` / `0006` / `0008` `-2e06-4b79-9e33-fce2c42805ec` | probe 1-4 temperature | 3 bytes on iGrill 2 v202: uint16 LE whole degrees, then a flag byte with bit 7 (`0x80`) set for Celsius and clear for Fahrenheit. `63536` (`0x30 0xf8`) = no probe. Older/short payloads without byte 2 use the unit characteristic |
 | `06ef0003` / `0005` / `0007` / `0009` `-2e06-...` | probe 1-4 target | two uint16 LE: low alarm (the app sets `63536` = off), then high alarm = target |
 | `00002a19-0000-1000-8000-00805f9b34fb` (service `180f`) | battery | byte 0 = percent |
 
 Writing a target makes the iGrill itself beep when the probe reaches it.
+
+On an iGrill 2 v202, probe readings were `15 00 80` = 21 °C and
+`30 f8 80` = no probe in Celsius, then `47 00 00` = 71 °F and
+`30 f8 00` = no probe in Fahrenheit after writing `00` to the unit
+characteristic. Writing `01` switched the unit characteristic and probes back
+to Celsius. Targets remain bare numbers and do not change with the unit.
 
 ## Trying it by hand with bluetoothctl
 

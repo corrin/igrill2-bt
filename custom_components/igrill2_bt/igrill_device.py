@@ -70,6 +70,8 @@ MODELS: dict[str, tuple[str, int]] = {
 }
 
 NO_PROBE = 63536
+# Bit 7 of byte 2 in a 3-byte probe reading is set when the payload is in Celsius.
+PROBE_CELSIUS_BIT = 0x80
 
 # Seconds before a pairing attempt, or one round of GATT reads/writes, is given up.
 PAIR_TIMEOUT = 20
@@ -112,6 +114,13 @@ def decode_temperature(raw: bytes | bytearray) -> int | None:
         return None
     value = struct.unpack_from("<H", raw)[0]
     return None if value == NO_PROBE else value
+
+
+def decode_probe_unit(raw: bytes | bytearray) -> bool | None:
+    """Return the unit in a probe payload (True = Celsius), or None if it has no flag."""
+    if len(raw) < 3:
+        return None
+    return bool(raw[2] & PROBE_CELSIUS_BIT)
 
 
 def decode_target(raw: bytes | bytearray) -> int | None:
@@ -349,15 +358,24 @@ class IGrillDevice:
             client = self._require_client()
             try:
                 async with asyncio.timeout(STEP_TIMEOUT):
-                    await self._read_unit()
                     battery = None
                     if self._battery_char is not None:
                         raw = await client.read_gatt_char(self._battery_char)
                         battery = raw[0] if raw else None
-                    probes = [
-                        decode_temperature(await client.read_gatt_char(c))
-                        for c in self._probe_chars
-                    ]
+                    raw_probes = [await client.read_gatt_char(c) for c in self._probe_chars]
+                    probe_unit = next(
+                        (
+                            unit
+                            for raw in raw_probes
+                            if (unit := decode_probe_unit(raw)) is not None
+                        ),
+                        None,
+                    )
+                    if probe_unit is not None:
+                        self.celsius = probe_unit
+                    else:
+                        await self._read_unit()
+                    probes = [decode_temperature(raw) for raw in raw_probes]
                     targets = [
                         decode_target(await client.read_gatt_char(c)) if c is not None else None
                         for c in self._target_chars
