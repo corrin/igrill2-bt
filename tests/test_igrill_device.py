@@ -21,12 +21,27 @@ def test_decode_temperature() -> None:
     assert ig.decode_temperature(b"\x01") is None
 
 
-def test_decode_probe_unit() -> None:
-    assert ig.decode_probe_unit(bytes([0x15, 0x00, 0x80])) is True
-    assert ig.decode_probe_unit(bytes([0x47, 0x00, 0x00])) is False
-    assert ig.decode_probe_unit(bytes([0x30, 0xF8, 0x80])) is True
-    assert ig.decode_probe_unit(bytes([0x30, 0xF8, 0x00])) is False
-    assert ig.decode_probe_unit(bytes([0x17, 0x00])) is None
+@pytest.mark.parametrize(
+    ("readings", "expected"),
+    [
+        (["30f800", "150080"], True),
+        (["470000", "30f880"], False),
+        (["30f880", "30f880"], True),
+        (["30f800"], False),
+        (["1500", "15000000"], None),
+        (["1500", "30f800"], None),
+        (["150080", "30f800"], True),
+        ([], None),
+    ],
+)
+def test_v202_probe_unit(readings: list[str], expected: bool | None) -> None:
+    payloads = [bytearray.fromhex(raw) for raw in readings]
+    assert ig.probe_unit(ig.V202_MODEL, payloads) is expected
+
+
+def test_conflicting_connected_units() -> None:
+    with pytest.raises(ig.ProbeUnitConflict):
+        ig.probe_unit(ig.V202_MODEL, [bytearray.fromhex("150080"), bytearray.fromhex("470000")])
 
 
 def test_target_round_trip() -> None:
@@ -125,6 +140,18 @@ async def test_fahrenheit() -> None:
     device = ig.IGrillDevice(MagicMock(address="AA:BB"))
     await device.connect(client)
     assert (await device.read()).celsius is False
+
+
+@pytest.mark.parametrize("service", list(ig.MODELS))
+async def test_unit_characteristic_fallback(service: str) -> None:
+    # Non-v202 models may use a third byte for unrelated data.
+    payload = b"\x15\x00" if service == V202_SERVICE else b"\x15\x00\x00"
+    client = FakeClient(_values(**{ig.PROBE_TEMPERATURE[0]: payload}), service_uuid=service)
+    device = ig.IGrillDevice(MagicMock(address="AA:BB"))
+    await device.connect(client)
+    data = await device.read()
+    assert data.celsius is True
+    assert data.probes[0] == 21
 
 
 async def test_v202_stale_unit_uses_celsius_probe_flag() -> None:
